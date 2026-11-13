@@ -7,3 +7,4 @@ venv/
 spotify-now-playing.env
 config.local
 *.log
+node_modules/

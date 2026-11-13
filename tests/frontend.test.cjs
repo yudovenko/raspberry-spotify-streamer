@@ -65,8 +65,14 @@ async function setup() {
   const requests = [];
   const clock = { now: 0 };
   const timers = new Set();
+  const documentEvents = new Map();
+  const document = {
+    getElementById: element,
+    addEventListener(type, listener) { documentEvents.set(type, listener); },
+    hidden: false,
+  };
   const context = vm.createContext({
-    document: { getElementById: element, addEventListener() {}, hidden: false },
+    document,
     performance: { now: () => clock.now },
     AbortSignal,
     setInterval() {},
@@ -90,7 +96,10 @@ async function setup() {
   });
   vm.runInContext(source, context, { filename: 'app.js' });
   await settle();
-  return { element, model, requests, clock, refresh: () => vm.runInContext('poll()', context) };
+  return {
+    element, model, requests, clock, refresh: () => vm.runInContext('poll()', context),
+    setHidden(hidden) { document.hidden = hidden; documentEvents.get('visibilitychange')?.(); },
+  };
 }
 
 test('playing shows Pause; tapping toggles to Play and back', async () => {
@@ -182,4 +191,64 @@ test('a refresh during seeking preserves the chosen position and cancellation se
   ui.element('seekBar').emit('pointercancel');
   assert.equal(ui.element('elapsed').textContent, '1:00');
   assert.equal(ui.requests.filter(item => item.method === 'PUT').length, 0);
+});
+
+test('reels run only with confirmed playback and stop on pause, disconnect, empty state and hidden page', async () => {
+  const ui = await setup();
+  const running = () => ui.element('reelWindow').getAttribute('data-running');
+  assert.equal(running(), 'true');
+  ui.element('playPause').emit('click');
+  await settle();
+  assert.equal(running(), 'false');
+  ui.element('playPause').emit('click');
+  assert.equal(running(), 'false', 'do not spin before Play is accepted');
+  await settle();
+  assert.equal(running(), 'true');
+  ui.setHidden(true);
+  assert.equal(running(), 'false');
+  ui.setHidden(false);
+  await settle();
+  assert.equal(running(), 'true');
+  ui.model.offline = true;
+  await ui.refresh();
+  assert.equal(running(), 'false');
+  ui.model.offline = false;
+  ui.model.player = { configured: true, empty: true, playing: false };
+  await ui.refresh();
+  assert.equal(running(), 'false');
+});
+
+const themeSource = fs.readFileSync(path.join(__dirname, '../app/static/theme.js'), 'utf8');
+
+function setupTheme(saved, blocked = false) {
+  const body = new Element();
+  const buttons = { themeModern: new Element(), themeCassette: new Element() };
+  const savedValues = new Map([['spotify-player-theme', saved]]);
+  vm.runInNewContext(themeSource, {
+    document: { body, getElementById: id => buttons[id] },
+    localStorage: {
+      getItem(key) { if (blocked) throw new Error('Storage blocked'); return savedValues.get(key); },
+      setItem(key, value) { if (blocked) throw new Error('Storage blocked'); savedValues.set(key, value); },
+    },
+  });
+  return { body, buttons, savedValues };
+}
+
+test('Modern stays the default, and selecting Cassette persists across reloads', () => {
+  const ui = setupTheme(null);
+  assert.equal(ui.body.getAttribute('data-theme'), 'modern');
+  ui.buttons.themeCassette.emit('click');
+  assert.equal(ui.body.getAttribute('data-theme'), 'cassette');
+  assert.equal(ui.buttons.themeCassette.getAttribute('aria-pressed'), 'true');
+  const reloaded = setupTheme(ui.savedValues.get('spotify-player-theme'));
+  assert.equal(reloaded.body.getAttribute('data-theme'), 'cassette');
+  reloaded.buttons.themeModern.emit('click');
+  assert.equal(reloaded.savedValues.get('spotify-player-theme'), 'modern');
+});
+
+test('invalid or blocked storage cannot prevent changing themes', () => {
+  assert.equal(setupTheme('invalid').body.getAttribute('data-theme'), 'modern');
+  const ui = setupTheme(null, true);
+  ui.buttons.themeCassette.emit('click');
+  assert.equal(ui.body.getAttribute('data-theme'), 'cassette');
 });

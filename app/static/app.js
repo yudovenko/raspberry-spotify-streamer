@@ -1,7 +1,7 @@
 const els = Object.fromEntries([
   'state', 'stateText', 'track', 'artist', 'album', 'albumArt', 'artFallback',
   'elapsed', 'duration', 'seekBar', 'previous', 'playPause', 'next', 'repeat',
-  'playIcon', 'pauseIcon', 'repeatOne', 'notice',
+  'playIcon', 'pauseIcon', 'repeatOne', 'notice', 'reelWindow',
 ].map(id => [id, document.getElementById(id)]));
 
 let current = { empty: true, playing: false, duration_ms: 0, progress_ms: 0, repeat_state: 'off', received_at: performance.now() };
@@ -12,6 +12,13 @@ let playbackIntent = null;
 let noticeTimer;
 let noticeSource = null;
 let commandRevision = 0;
+let playbackAvailable = true;
+
+function syncReels() {
+  const running = playbackAvailable && !current.empty && current.playing
+    && (!busy || !playbackIntent) && !document.hidden;
+  els.reelWindow.setAttribute('data-running', String(Boolean(running)));
+}
 
 function formatMs(ms) {
   const total = Math.max(0, Math.floor((ms || 0) / 1000));
@@ -65,6 +72,7 @@ function syncControls() {
   els.seekBar.disabled = busy || !current.duration_ms;
   els.state.className = current.empty ? 'state idle' : current.playing ? 'state' : 'state paused';
   els.stateText.textContent = current.empty ? 'Ready to play' : current.playing ? 'Playing' : 'Paused';
+  syncReels();
 }
 
 function progressNow() {
@@ -117,11 +125,14 @@ async function poll() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || 'Playback state is unavailable.');
     if (!busy && requestRevision === commandRevision) {
+      playbackAvailable = true;
       render(data);
       if (noticeSource === 'poll') showNotice('');
     }
   } catch (error) {
     if (!busy && requestRevision === commandRevision) {
+      playbackAvailable = false;
+      syncReels();
       els.state.className = 'state offline';
       els.stateText.textContent = 'Connection lost';
       showNotice(error.message || 'Local service is not reachable.', 'poll');
@@ -177,7 +188,11 @@ els.seekBar.addEventListener('change', () => {
   command(`/api/seek?position_ms=${Math.round(position)}`, 'PUT');
 });
 els.seekBar.addEventListener('pointercancel', () => { seeking = false; displayProgress(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) playbackAvailable = false;
+  syncReels();
+  if (!document.hidden) poll();
+});
 syncControls();
 poll();
 setInterval(poll, 1500);

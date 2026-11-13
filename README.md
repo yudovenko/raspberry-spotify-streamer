@@ -38,6 +38,15 @@ current playback state. A generated cassette illustration is shown when nothing
 is playing. Icons and idle artwork are served locally; icon licenses and the
 artwork generation prompt are included alongside the assets.
 
+The appearance buttons switch between the original Modern view and an optional
+Cassette view without affecting playback. The choice is stored in the browser
+and survives kiosk restarts. The cassette uses live track text, album artwork
+and the same playback controls; its reels rotate only during confirmed playback
+and stop on pause, an empty state, connection loss or a hidden page. Reduced
+motion preferences disable the reel animation.
+Both reels use the same eight-second rotation. When artwork is unavailable,
+the cassette label shows a Side A mark instead of a nested cassette image.
+
 ## Target Hardware
 
 - Raspberry Pi 5
@@ -392,17 +401,33 @@ Raspotify config to:
 Frontend behavior tests use Node.js 18 or newer, with no npm packages required:
 
 ```bash
-node --test tests/frontend.test.cjs
+node --test tests/*.test.cjs
 sh -n scripts/spotify-now-playing-kiosk
 ```
 
 The tests cover Play/Pause state, delayed polling responses, command failures,
 connection recovery, late artwork events, rapid taps, and seeking. They exercise
-the shipped JavaScript with a small DOM harness; browser layout and real touch
-hardware still need separate verification.
+the shipped JavaScript with a small DOM harness, including theme persistence
+and stopping reels on pause, disconnect or a hidden page.
+
+Optional browser checks require Playwright on a development machine, not on the
+streamer. They use local fixtures and never connect to Spotify:
+
+```bash
+npm install --no-save --no-package-lock playwright
+npx playwright install chromium
+node tests/browser.cjs
+```
+
+To use an installed Google Chrome instead, run
+`PLAYWRIGHT_CHANNEL=chrome node tests/browser.cjs`. These checks exercise touch
+controls, both themes at five viewport sizes, equal reel speeds, paused reel
+transforms, Side A and artwork transitions. Screenshots are written to a fresh
+temporary directory printed by the test. Physical touchscreen hardware still
+needs on-device verification.
 
 The kiosk launcher detects apt or Snap Chromium and appends a hash of the UI
-files to the page URL when `STATIC_DIR` is available (default:
+files, including `theme.js` and `cassette.css`, to the page URL when `STATIC_DIR` is available (default:
 `/opt/spotify-now-playing/app/static`). Restart the kiosk after deploying changed
 assets to load the new version.
 
