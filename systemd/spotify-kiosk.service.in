@@ -10,7 +10,8 @@ TTYPath=/dev/tty7
 StandardInput=tty
 StandardOutput=journal
 StandardError=journal
-Environment=KIOSK_URL=@KIOSK_URL@
+Environment="KIOSK_URL=@KIOSK_URL@"
+Environment="STATIC_DIR=@STATIC_DIR@"
 Environment=XDG_RUNTIME_DIR=/run/user/%U
 ExecStartPre=/bin/mkdir -p /run/user/%U
 ExecStartPre=/bin/chown %U:%U /run/user/%U

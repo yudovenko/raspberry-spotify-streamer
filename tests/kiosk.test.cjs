@@ -40,7 +40,10 @@ test('kiosk cache version includes both theme assets and supports older installa
     const changedTheme = launch();
     assert.notEqual(changedTheme, initial);
     fs.appendFileSync(path.join(assets, 'cassette.css'), '\nchanged');
-    assert.notEqual(launch(), changedTheme);
+    const changedStyle = launch();
+    assert.notEqual(changedStyle, changedTheme);
+    fs.writeFileSync(path.join(assets, 'cover.png'), 'image fixture');
+    assert.notEqual(launch(), changedStyle, 'image changes also invalidate the page version');
     fs.unlinkSync(path.join(assets, 'theme.js'));
     fs.unlinkSync(path.join(assets, 'cassette.css'));
     launch();

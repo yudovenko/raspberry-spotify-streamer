@@ -6,7 +6,8 @@
 DEVICE_NAME="Canton RC-L"
 
 # USB DAC matching string used when ALSA_DEVICE is empty.
-# The installer searches `aplay -L` and `/proc/asound/cards`.
+# Example for a Schiit DAC; change to a substring of your DAC name.
+# The installer searches `/proc/asound/cards`.
 USB_DAC_MATCH="Schiit Modi"
 
 # Optional explicit ALSA output. Leave empty for auto-detection.
@@ -38,8 +39,10 @@ SPOTIFY_REFRESH_TOKEN=""
 
 # Kiosk display.
 INSTALL_KIOSK="yes"
-KIOSK_USER="yaroslav"
-KIOSK_URL="http://localhost:3000"
+# Empty uses the user who invoked sudo (or pi when run directly as root).
+KIOSK_USER=""
+# Empty derives the URL from WEB_HOST and WEB_PORT. Set only to override it.
+KIOSK_URL=""
 
 # If a labwc desktop session already exists, the installer adds a per-user
 # labwc autostart entry. If no desktop stack exists and this is "yes", it

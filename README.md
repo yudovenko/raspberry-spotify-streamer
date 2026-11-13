@@ -35,8 +35,8 @@ through Raspotify.
 The touchscreen view uses equal-width artwork and metadata columns on landscape
 displays, solid transport icons, and a native seek slider. Play/Pause follows the
 current playback state. A generated cassette illustration is shown when nothing
-is playing. Icons and idle artwork are served locally; icon licenses and the
-artwork generation prompt are included alongside the assets.
+is playing. Icons and artwork are served locally; icon licenses are included
+alongside the assets.
 
 The appearance buttons switch between the original Modern view and an optional
 Cassette view without affecting playback. The choice is stored in the browser
@@ -89,7 +89,7 @@ Important values:
 DEVICE_NAME="Canton RC-L"
 USB_DAC_MATCH="Schiit Modi"
 ALSA_DEVICE=""
-KIOSK_USER="yaroslav"
+KIOSK_USER="" # Defaults to the user invoking sudo.
 INSTALL_KIOSK="yes"
 ```
 
@@ -99,6 +99,12 @@ If `ALSA_DEVICE` is empty, the installer searches ALSA cards for
 ```text
 hw:CARD=<detected-card-id>,DEV=0
 ```
+
+The DAC match above is an example; replace it with your device name.
+Leave `KIOSK_URL` empty to derive it from `WEB_HOST` and `WEB_PORT`.
+An explicit `KIOSK_URL` overrides this. The installer passes the configured
+`APP_DIR/app/static` to both labwc autostart and the systemd kiosk service,
+and updates its existing labwc launcher entry when rerun.
 
 If auto-detection fails, find the device manually:
 
@@ -398,7 +404,8 @@ Raspotify config to:
 
 ## Development Checks
 
-Frontend behavior tests use Node.js 18 or newer, with no npm packages required:
+Behavior tests use Node.js 20 or newer, with no npm packages required.
+The installer checks also require Bash and GNU coreutils (as on the Pi):
 
 ```bash
 node --test tests/*.test.cjs
@@ -414,20 +421,24 @@ Optional browser checks require Playwright on a development machine, not on the
 streamer. They use local fixtures and never connect to Spotify:
 
 ```bash
-npm install --no-save --no-package-lock playwright
+npm ci
 npx playwright install chromium
-node tests/browser.cjs
+npm run test:browser
 ```
 
 To use an installed Google Chrome instead, run
-`PLAYWRIGHT_CHANNEL=chrome node tests/browser.cjs`. These checks exercise touch
-controls, both themes at five viewport sizes, equal reel speeds, paused reel
-transforms, Side A and artwork transitions. Screenshots are written to a fresh
+`PLAYWRIGHT_CHANNEL=chrome npm run test:browser`. Playwright is pinned in
+`package-lock.json`; rerun its browser install command after dependency updates.
+These checks exercise touch controls, both themes at seven viewport sizes,
+text containment inside the cassette label, Spotify authorization errors,
+equal reel speeds, paused transforms, Side A and artwork transitions.
+Screenshots are written to a fresh
 temporary directory printed by the test. Physical touchscreen hardware still
 needs on-device verification.
 
 The kiosk launcher detects apt or Snap Chromium and appends a hash of the UI
-files, including `theme.js` and `cassette.css`, to the page URL when `STATIC_DIR` is available (default:
+files, including scripts, styles and images, to the page URL when `STATIC_DIR`
+is available (default:
 `/opt/spotify-now-playing/app/static`). Restart the kiosk after deploying changed
 assets to load the new version.
 

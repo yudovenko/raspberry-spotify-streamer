@@ -17,11 +17,8 @@ HEALTH_URL="${HEALTH_URL%/}/health"
 # A new document URL prevents Chromium from restoring a cached UI after updates.
 if [ -r "$STATIC_DIR/index.html" ] && [ -r "$STATIC_DIR/style.css" ] && [ -r "$STATIC_DIR/app.js" ]; then
   VERSION=$(
-    for asset in index.html style.css app.js theme.js cassette.css; do
-      if [ -r "$STATIC_DIR/$asset" ]; then
-        sha256sum "$STATIC_DIR/$asset"
-      fi
-    done | sha256sum | cut -c1-12
+    find "$STATIC_DIR" -type f -print0 | LC_ALL=C sort -z |
+      xargs -0 sha256sum | sha256sum | cut -c1-12
   )
   case "$URL" in
     *\?*) URL="$URL&ui=$VERSION" ;;

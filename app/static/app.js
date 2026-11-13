@@ -70,8 +70,8 @@ function syncControls() {
   els.repeatOne.toggleAttribute('hidden', repeat !== 'track');
   for (const control of [els.previous, els.playPause, els.next, els.repeat]) control.disabled = busy;
   els.seekBar.disabled = busy || !current.duration_ms;
-  els.state.className = current.empty ? 'state idle' : current.playing ? 'state' : 'state paused';
-  els.stateText.textContent = current.empty ? 'Ready to play' : current.playing ? 'Playing' : 'Paused';
+  els.state.className = current.unavailable ? 'state offline' : current.empty ? 'state idle' : current.playing ? 'state' : 'state paused';
+  els.stateText.textContent = current.unavailable ? 'Spotify connection unavailable' : current.empty ? 'Ready to play' : current.playing ? 'Playing' : 'Paused';
   syncReels();
 }
 
@@ -94,10 +94,10 @@ function displayProgress() {
 function render(data) {
   if (data.empty || !data.configured) {
     playbackIntent = null;
-    current = { empty: true, playing: false, duration_ms: 0, progress_ms: 0, repeat_state: 'off', received_at: performance.now() };
+    current = { empty: true, unavailable: data.configured === false, playing: false, duration_ms: 0, progress_ms: 0, repeat_state: 'off', received_at: performance.now() };
     els.track.textContent = 'Nothing playing';
     els.artist.textContent = '';
-    els.album.textContent = data.configured ? '' : 'Spotify connection unavailable';
+    els.album.textContent = '';
     setArt(null);
   } else {
     let playing = Boolean(data.playing);
@@ -118,12 +118,16 @@ function render(data) {
 async function poll() {
   if (polling || busy) return;
   polling = true;
+  let failureState = 'Connection lost';
   // A response started before a control command must not overwrite its result.
   const requestRevision = commandRevision;
   try {
     const response = await fetch('/api/current', { cache: 'no-store', signal: AbortSignal.timeout(12000) });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.message || 'Playback state is unavailable.');
+    if (!response.ok) {
+      failureState = data.configured === false ? 'Spotify connection unavailable' : 'Playback state unavailable';
+      throw new Error(data.message || 'Playback state is unavailable.');
+    }
     if (!busy && requestRevision === commandRevision) {
       playbackAvailable = true;
       render(data);
@@ -134,7 +138,7 @@ async function poll() {
       playbackAvailable = false;
       syncReels();
       els.state.className = 'state offline';
-      els.stateText.textContent = 'Connection lost';
+      els.stateText.textContent = failureState;
       showNotice(error.message || 'Local service is not reachable.', 'poll');
     }
   } finally {

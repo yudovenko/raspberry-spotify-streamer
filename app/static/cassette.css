@@ -28,6 +28,7 @@
 
 body[data-theme="cassette"] { display: grid; place-items: center; background: #090b0a; }
 body[data-theme="cassette"] .screen {
+  container: cassette / inline-size;
   position: relative;
   display: block;
   width: min(100vw, calc(100dvh * 5 / 3));
@@ -37,6 +38,7 @@ body[data-theme="cassette"] .screen {
 }
 body[data-theme="cassette"] .cassette-skin { display: block; position: absolute; inset: 0; pointer-events: none; }
 .cassette-shell { display: block; width: 100%; height: 100%; object-fit: fill; }
+/* Percentage positions align with the fixed artwork in cassette-shell.png. */
 .reel-window { position: absolute; left: 5%; right: 5%; top: 35.5%; bottom: 36.8%; overflow: hidden; }
 .reel {
   position: absolute;
@@ -105,12 +107,15 @@ body[data-theme="cassette"] .state {
   left: 108%;
   top: 38%;
   width: 29%;
-  height: 20px;
+  min-height: 20px;
+  height: auto;
   margin: 0;
   gap: 5px;
   font-size: 14px;
   color: #247a46;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
 }
 body[data-theme="cassette"] .state.paused,
 body[data-theme="cassette"] .state.idle,
@@ -154,6 +159,12 @@ body[data-theme="cassette"] .repeat { position: absolute; left: 112%; width: 48p
 body[data-theme="cassette"] .repeat.active { color: var(--accent); }
 body[data-theme="cassette"] .repeat-one { background: #1a201b; }
 
+@container cassette (max-width: 799px) {
+  body[data-theme="cassette"] .track { font-size: 28px; }
+  body[data-theme="cassette"] .artist { font-size: 20px; }
+  body[data-theme="cassette"] .album { font-size: 14px; }
+  body[data-theme="cassette"] .state { font-size: 12px; }
+}
 @media (min-width: 1100px) and (min-height: 650px) {
   body[data-theme="cassette"] .side-label { font-size: 76px; }
   body[data-theme="cassette"] .track { font-size: 46px; }
@@ -161,17 +172,17 @@ body[data-theme="cassette"] .repeat-one { background: #1a201b; }
   body[data-theme="cassette"] .album { font-size: 22px; }
   body[data-theme="cassette"] .state { font-size: 14px; }
 }
-@media (max-width: 599px) and (orientation: portrait) {
+@media (max-width: 900px) and (orientation: portrait) {
   body[data-theme="cassette"] .side-label { font-size: 44px; color: var(--fg); }
   body[data-theme="cassette"] .screen { width: 100%; height: 100dvh; aspect-ratio: auto; }
-  body[data-theme="cassette"] .cassette-skin { top: 34%; bottom: auto; height: auto; aspect-ratio: 5 / 3; }
+  body[data-theme="cassette"] .cassette-skin { top: max(230px, 34%); bottom: auto; height: auto; aspect-ratio: 5 / 3; }
   body[data-theme="cassette"] .theme-picker { top: 6px; right: 12px; left: auto; transform: none; }
-  body[data-theme="cassette"] .art-wrap { left: 20px; top: 10%; width: 72px; }
-  body[data-theme="cassette"] .meta { left: 110px; top: 9%; width: calc(100% - 130px); height: 22%; text-align: left; color: var(--fg); }
+  body[data-theme="cassette"] .art-wrap { left: 20px; top: 108px; width: 72px; }
+  body[data-theme="cassette"] .meta { left: 110px; top: 96px; width: calc(100% - 130px); height: 100px; text-align: left; color: var(--fg); }
   body[data-theme="cassette"] .track { font-size: 20px; line-height: 1.15; }
   body[data-theme="cassette"] .artist { font-size: 15px; line-height: 1.2; color: #c7d5ca; }
   body[data-theme="cassette"] .album { font-size: 12px; line-height: 1.2; color: var(--muted); }
-  body[data-theme="cassette"] .state { left: 0; top: -24px; width: max-content; max-width: 100%; color: var(--accent); }
+  body[data-theme="cassette"] .state { left: 0; top: auto; bottom: calc(100% + 8px); width: max-content; max-width: 100%; color: var(--accent); }
   body[data-theme="cassette"] .state.paused,
   body[data-theme="cassette"] .state.idle,
   body[data-theme="cassette"] .state.offline { color: var(--muted); }
@@ -182,6 +193,14 @@ body[data-theme="cassette"] .repeat-one { background: #1a201b; }
   body[data-theme="cassette"] .play { width: 68px; height: 68px; }
   body[data-theme="cassette"] .repeat { position: relative; left: auto; width: 40px; }
   body[data-theme="cassette"] .repeat .icon { width: 24px; height: 24px; }
+}
+@media (min-width: 600px) and (max-width: 900px) and (orientation: portrait) {
+  body[data-theme="cassette"] .art-wrap { left: 36px; top: 96px; width: 144px; }
+  body[data-theme="cassette"] .meta { left: 216px; width: calc(100% - 252px); height: 144px; }
+  body[data-theme="cassette"] .track { font-size: 28px; }
+  body[data-theme="cassette"] .artist { font-size: 20px; }
+  body[data-theme="cassette"] .album { font-size: 16px; }
+  body[data-theme="cassette"] .side-label { font-size: 76px; }
 }
 @media (orientation: landscape) and (max-height: 399px) {
   body[data-theme="cassette"] .side-label { font-size: 40px; }

@@ -1,41 +1,44 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ "${EUID}" -ne 0 ]]; then
-  echo "Run as root: sudo $0 [config-file]" >&2
-  exit 1
-fi
-
-CONFIG_FILE="${1:-./config.local}"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-if [[ ! -f "${CONFIG_FILE}" ]]; then
-  echo "Config file not found: ${CONFIG_FILE}" >&2
-  echo "Copy config.example to config.local and edit it first." >&2
-  exit 1
-fi
+load_config() {
+  CONFIG_FILE="${1:-./config.local}"
+  if [[ ! -f "${CONFIG_FILE}" ]]; then
+    echo "Config file not found: ${CONFIG_FILE}" >&2
+    echo "Copy config.example to config.local and edit it first." >&2
+    exit 1
+  fi
 
-# shellcheck disable=SC1090
-source "${CONFIG_FILE}"
+  # shellcheck disable=SC1090
+  source "${CONFIG_FILE}"
 
-DEVICE_NAME="${DEVICE_NAME:-Canton RC-L}"
-USB_DAC_MATCH="${USB_DAC_MATCH:-}"
-ALSA_DEVICE="${ALSA_DEVICE:-}"
-LIBRESPOT_BITRATE="${LIBRESPOT_BITRATE:-320}"
-LIBRESPOT_FORMAT="${LIBRESPOT_FORMAT:-S16}"
-LIBRESPOT_INITIAL_VOLUME="${LIBRESPOT_INITIAL_VOLUME:-100}"
-LIBRESPOT_VOLUME_CTRL="${LIBRESPOT_VOLUME_CTRL:-fixed}"
-LIBRESPOT_VOLUME_NORMALISATION="${LIBRESPOT_VOLUME_NORMALISATION:-no}"
-WEB_HOST="${WEB_HOST:-127.0.0.1}"
-WEB_PORT="${WEB_PORT:-3000}"
-APP_DIR="${APP_DIR:-/opt/spotify-now-playing}"
-APP_USER="${APP_USER:-spotify-now-playing}"
-ENV_FILE="${ENV_FILE:-/etc/spotify-now-playing.env}"
-INSTALL_KIOSK="${INSTALL_KIOSK:-yes}"
-KIOSK_USER="${KIOSK_USER:-${SUDO_USER:-pi}}"
-KIOSK_URL="${KIOSK_URL:-http://localhost:3000}"
-INSTALL_MINIMAL_GUI_IF_MISSING="${INSTALL_MINIMAL_GUI_IF_MISSING:-yes}"
-DISABLE_SCREEN_BLANKING="${DISABLE_SCREEN_BLANKING:-yes}"
+  DEVICE_NAME="${DEVICE_NAME:-Canton RC-L}"
+  USB_DAC_MATCH="${USB_DAC_MATCH:-}"
+  ALSA_DEVICE="${ALSA_DEVICE:-}"
+  LIBRESPOT_BITRATE="${LIBRESPOT_BITRATE:-320}"
+  LIBRESPOT_FORMAT="${LIBRESPOT_FORMAT:-S16}"
+  LIBRESPOT_INITIAL_VOLUME="${LIBRESPOT_INITIAL_VOLUME:-100}"
+  LIBRESPOT_VOLUME_CTRL="${LIBRESPOT_VOLUME_CTRL:-fixed}"
+  LIBRESPOT_VOLUME_NORMALISATION="${LIBRESPOT_VOLUME_NORMALISATION:-no}"
+  WEB_HOST="${WEB_HOST:-127.0.0.1}"
+  WEB_PORT="${WEB_PORT:-3000}"
+  APP_DIR="${APP_DIR:-/opt/spotify-now-playing}"
+  APP_USER="${APP_USER:-spotify-now-playing}"
+  ENV_FILE="${ENV_FILE:-/etc/spotify-now-playing.env}"
+  INSTALL_KIOSK="${INSTALL_KIOSK:-yes}"
+  KIOSK_USER="${KIOSK_USER:-${SUDO_USER:-pi}}"
+  local kiosk_host="${WEB_HOST}"
+  case "${kiosk_host}" in
+    0.0.0.0) kiosk_host=127.0.0.1 ;;
+    ::) kiosk_host='[::1]' ;;
+    *:*) kiosk_host="[${kiosk_host}]" ;;
+  esac
+  KIOSK_URL="${KIOSK_URL:-http://${kiosk_host}:${WEB_PORT}}"
+  INSTALL_MINIMAL_GUI_IF_MISSING="${INSTALL_MINIMAL_GUI_IF_MISSING:-yes}"
+  DISABLE_SCREEN_BLANKING="${DISABLE_SCREEN_BLANKING:-yes}"
+}
 
 run() {
   echo "+ $*"
@@ -62,7 +65,8 @@ render_template() {
     -e "s#@WEB_HOST@#$(sed_escape "${WEB_HOST}")#g" \
     -e "s#@WEB_PORT@#$(sed_escape "${WEB_PORT}")#g" \
     -e "s#@KIOSK_USER@#$(sed_escape "${KIOSK_USER}")#g" \
-    -e "s#@KIOSK_URL@#$(sed_escape "${KIOSK_URL}")#g" \
+    -e "s#@KIOSK_URL@#$(sed_escape "$(systemd_escape "${KIOSK_URL}")")#g" \
+    -e "s#@STATIC_DIR@#$(sed_escape "$(systemd_escape "${APP_DIR}/app/static")")#g" \
     -e "s#@DEVICE_NAME@#$(sed_escape "$(systemd_escape "${DEVICE_NAME}")")#g" \
     "${src}" > "${dest}"
 }
@@ -189,6 +193,30 @@ install_web_app() {
   run systemctl enable --now spotify-now-playing.service
 }
 
+write_kiosk_autostart() {
+  local target="$1"
+  local command temporary
+  printf -v command 'KIOSK_URL=%q STATIC_DIR=%q /usr/local/bin/spotify-now-playing-kiosk &' "${KIOSK_URL}" "${APP_DIR}/app/static"
+  temporary="$(mktemp "${target}.XXXXXX")"
+  touch "${target}"
+  KIOSK_COMMAND="${command}" awk '
+    /^[[:space:]]*(KIOSK_URL=.* )?\/usr\/local\/bin\/spotify-now-playing-kiosk[[:space:]]*&[[:space:]]*$/ {
+      if (!found++) print ENVIRON["KIOSK_COMMAND"]
+      next
+    }
+    { print }
+    END {
+      if (!found) {
+        print "\n# Spotify Now Playing kiosk"
+        print "/usr/bin/xset s off -dpms 2>/dev/null || true"
+        print "/usr/bin/wlopm --on '\''*'\'' 2>/dev/null || true"
+        print ENVIRON["KIOSK_COMMAND"]
+      }
+    }
+  ' "${target}" > "${temporary}"
+  mv "${temporary}" "${target}"
+}
+
 install_kiosk() {
   [[ "${INSTALL_KIOSK}" == "yes" ]] || return 0
 
@@ -216,15 +244,7 @@ install_kiosk() {
     run cp /etc/xdg/labwc/autostart "${home}/.config/labwc/autostart"
   fi
 
-  if ! grep -q "spotify-now-playing-kiosk" "${home}/.config/labwc/autostart" 2>/dev/null; then
-    cat >> "${home}/.config/labwc/autostart" <<EOF
-
-# Spotify Now Playing kiosk
-/usr/bin/xset s off -dpms 2>/dev/null || true
-/usr/bin/wlopm --on '*' 2>/dev/null || true
-KIOSK_URL="${KIOSK_URL}" /usr/local/bin/spotify-now-playing-kiosk &
-EOF
-  fi
+  write_kiosk_autostart "${home}/.config/labwc/autostart"
   run chown -R "${KIOSK_USER}:${KIOSK_USER}" "${home}/.config/labwc"
   run chmod 755 "${home}/.config/labwc/autostart"
 
@@ -240,6 +260,11 @@ EOF
 }
 
 main() {
+  if [[ "${EUID}" -ne 0 ]]; then
+    echo "Run as root: sudo $0 [config-file]" >&2
+    exit 1
+  fi
+  load_config "$@"
   echo "Inspecting system..."
   cat /etc/os-release || true
   uname -m
@@ -269,4 +294,6 @@ main() {
   echo "  sudo ${APP_DIR}/get_refresh_token.py"
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

@@ -86,7 +86,9 @@ async function setup() {
           model.holdPoll = null;
           return pending.promise;
         }
-        return model.offline ? response({ message: 'Offline' }, 502) : response(model.player);
+        if (model.offline) throw new TypeError('Network request failed');
+        if (model.authUnavailable) return response({ configured: false, message: 'Could not refresh Spotify access token.' }, 502);
+        return response(model.player);
       }
       if (model.holdControl) return model.holdControl.promise;
       if (model.rejectControl) return response({ ok: false, message: 'Control rejected' }, 403);
@@ -251,4 +253,25 @@ test('invalid or blocked storage cannot prevent changing themes', () => {
   const ui = setupTheme(null, true);
   ui.buttons.themeCassette.emit('click');
   assert.equal(ui.body.getAttribute('data-theme'), 'cassette');
+});
+
+test('Spotify authentication failure is not labelled as a lost local connection', async () => {
+  const ui = await setup();
+  ui.model.authUnavailable = true;
+  await ui.refresh();
+  assert.equal(ui.element('stateText').textContent, 'Spotify connection unavailable');
+  assert.equal(ui.element('reelWindow').getAttribute('data-running'), 'false');
+  assert.equal(ui.element('track').textContent, 'Example');
+  ui.model.authUnavailable = false;
+  await ui.refresh();
+  assert.equal(ui.element('stateText').textContent, 'Playing');
+  assert.equal(ui.element('notice').hidden, true);
+});
+
+test('missing Spotify configuration does not show Ready to play', async () => {
+  const ui = await setup();
+  ui.model.player = { configured: false, empty: true, playing: false };
+  await ui.refresh();
+  assert.equal(ui.element('stateText').textContent, 'Spotify connection unavailable');
+  assert.equal(ui.element('reelWindow').getAttribute('data-running'), 'false');
 });

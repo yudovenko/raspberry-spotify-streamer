@@ -15,6 +15,12 @@ let state = {
 let stalePolls = 0;
 let failPlay = false;
 let failPoll = false;
+let authFailure = false;
+const viewports = [
+  { width: 800, height: 480 }, { width: 1280, height: 720 },
+  { width: 720, height: 420 }, { width: 720, height: 1280 },
+  { width: 640, height: 360 }, { width: 390, height: 844 }, { width: 320, height: 568 },
+];
 const requests = [];
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -23,6 +29,7 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify(value));
   };
   if (url.pathname === '/api/current') {
+    if (authFailure) return json({ configured: false, message: 'Could not refresh Spotify access token.' }, 502);
     if (failPoll) return json({ message: 'Test connection interrupted' }, 502);
     const data = { ...state };
     if (stalePolls > 0) { data.playing = !state.playing; stalePolls--; }
@@ -85,7 +92,7 @@ async function run() {
     await page.screenshot({ path: screenshot('cassette-playing.png') });
     await page.reload();
     await page.waitForFunction(() => document.body.getAttribute('data-theme') === 'cassette' && document.querySelector('#reelWindow').getAttribute('data-running') === 'true' && [...document.querySelectorAll('.cassette-skin img')].every(image => image.complete && image.naturalWidth > 0));
-    for (const size of [{ width: 800, height: 480 }, { width: 1280, height: 720 }, { width: 640, height: 360 }, { width: 390, height: 844 }, { width: 320, height: 568 }]) {
+    for (const size of viewports) {
       await page.setViewportSize(size);
       await page.waitForTimeout(350);
       const issues = await page.evaluate(() => {
@@ -93,6 +100,11 @@ async function run() {
         for (const selector of selectors) {
           const box = document.querySelector(selector).getBoundingClientRect();
           if (box.left < -.5 || box.top < -.5 || box.right > innerWidth + .5 || box.bottom > innerHeight + .5) return `${selector} outside viewport: ${JSON.stringify(box)}`;
+        }
+        const label = document.querySelector('.meta').getBoundingClientRect();
+        for (const selector of ['#track', '#artist', '#album']) {
+          const text = document.querySelector(selector).getBoundingClientRect();
+          if (text.top < label.top - .5 || text.bottom > label.bottom + .5) return `${selector} overflows cassette label`;
         }
         const controls = ['#previous', '#playPause', '#next', '#repeat'].map(selector => document.querySelector(selector).getBoundingClientRect());
         for (let index = 1; index < controls.length; index++) {
@@ -174,7 +186,7 @@ async function run() {
     await page.setViewportSize({ width: 800, height: 480 });
     await page.screenshot({ path: screenshot('modern-long-title.png') });
     failPoll = true;
-    await page.waitForFunction(() => document.querySelector('#stateText').textContent === 'Connection lost');
+    await page.waitForFunction(() => document.querySelector('#stateText').textContent === 'Playback state unavailable');
     assert.equal(await page.locator('#track').textContent(), state.track, 'network outage retains track info');
     failPoll = false;
     const lastTrack = { ...state };
@@ -194,7 +206,7 @@ async function run() {
     assert.equal(await page.locator('.side-label').textContent(), 'A');
     assert.equal(await page.locator('#reelWindow').getAttribute('data-running'), 'false');
     await page.screenshot({ path: screenshot('cassette-side-a.png') });
-    for (const size of [{ width: 800, height: 480 }, { width: 1280, height: 720 }, { width: 640, height: 360 }, { width: 390, height: 844 }, { width: 320, height: 568 }]) {
+    for (const size of viewports) {
       await page.setViewportSize(size);
       assert.equal(await page.locator('.side-label').evaluate(element => {
         const box = element.getBoundingClientRect();
@@ -206,8 +218,30 @@ async function run() {
     await page.waitForFunction(() => !document.querySelector('#albumArt').hidden);
     assert.equal(await page.locator('.side-label').isVisible(), false, 'Track artwork replaces Side A');
     assert.equal(await page.locator('#albumArt').isVisible(), true);
+    for (const size of viewports) {
+      await page.setViewportSize(size);
+      assert.equal(await page.locator('.meta').evaluate(label => {
+        const bounds = label.getBoundingClientRect();
+        return ['track', 'artist', 'album'].every(id => {
+          const text = document.getElementById(id).getBoundingClientRect();
+          return text.top >= bounds.top - .5 && text.bottom <= bounds.bottom + .5;
+        });
+      }), true, `long metadata stays inside the label at ${size.width}x${size.height}`);
+    }
+    authFailure = true;
+    await page.waitForFunction(() => document.querySelector('#stateText').textContent === 'Spotify connection unavailable');
+    for (const size of viewports) {
+      await page.setViewportSize(size);
+      assert.equal(await page.locator('#stateText').evaluate(element => {
+        const box = element.getBoundingClientRect();
+        const picker = document.querySelector('.theme-picker').getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight
+          && (box.right <= picker.left || box.left >= picker.right || box.bottom <= picker.top || box.top >= picker.bottom);
+      }), true, `Spotify error fits without obscuring the theme picker at ${size.width}x${size.height}`);
+    }
+    authFailure = false;
     assert.deepEqual(errors, []);
-    console.log('PASS: SVG regression, play/pause touch and stale polling, rollback, repeat, seek, empty/offline states, artwork and 5 viewports');
+    console.log('PASS: playback controls, both themes, label bounds, auth errors, artwork and 7 viewports');
     console.log(`Screenshots: ${screenshotDir}`);
     await context.close();
   } finally {
