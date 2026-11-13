@@ -2,6 +2,10 @@
 
 A minimal Spotify-only audio streamer for Raspberry Pi 5.
 
+![Raspberry Pi Spotify streamer in a Sony TC-K1A cassette deck, showing the cassette touchscreen interface](docs/images/sony-tc-k1a-streamer.jpg)
+
+Example build in a Sony TC-K1A enclosure, with a touchscreen and a Schiit Modi USB DAC.
+
 This project turns a clean Raspberry Pi OS / Debian-based Pi into a simple
 Spotify Connect receiver with USB DAC output and a local fullscreen Now Playing
 touch UI. Audio playback is handled by Raspotify/librespot; the web app reads
