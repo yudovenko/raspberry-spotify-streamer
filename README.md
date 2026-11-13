@@ -32,6 +32,12 @@ API only as a fallback and for optional controls.
 The web UI does not play audio. If the UI crashes, Spotify playback continues
 through Raspotify.
 
+The touchscreen view uses equal-width artwork and metadata columns on landscape
+displays, solid transport icons, and a native seek slider. Play/Pause follows the
+current playback state. A generated cassette illustration is shown when nothing
+is playing. Icons and idle artwork are served locally; icon licenses and the
+artwork generation prompt are included alongside the assets.
+
 ## Target Hardware
 
 - Raspberry Pi 5
@@ -380,6 +386,25 @@ Raspotify config to:
 - The env file is not part of the repository.
 - The web UI is not an audio playback path.
 - Avoid exposing port `3000` to the LAN unless you understand the implications.
+
+## Development Checks
+
+Frontend behavior tests use Node.js 18 or newer, with no npm packages required:
+
+```bash
+node --test tests/frontend.test.cjs
+sh -n scripts/spotify-now-playing-kiosk
+```
+
+The tests cover Play/Pause state, delayed polling responses, command failures,
+connection recovery, late artwork events, rapid taps, and seeking. They exercise
+the shipped JavaScript with a small DOM harness; browser layout and real touch
+hardware still need separate verification.
+
+The kiosk launcher detects apt or Snap Chromium and appends a hash of the UI
+files to the page URL when `STATIC_DIR` is available (default:
+`/opt/spotify-now-playing/app/static`). Restart the kiosk after deploying changed
+assets to load the new version.
 
 ## License
 

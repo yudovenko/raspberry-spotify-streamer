@@ -1,162 +1,184 @@
-const els = {
-  state: document.getElementById('state'),
-  track: document.getElementById('track'),
-  artist: document.getElementById('artist'),
-  album: document.getElementById('album'),
-  art: document.getElementById('albumArt'),
-  fallback: document.getElementById('artFallback'),
-  elapsed: document.getElementById('elapsed'),
-  duration: document.getElementById('duration'),
-  fill: document.getElementById('barFill'),
-  seekBar: document.getElementById('seekBar'),
-  previous: document.getElementById('previous'),
-  playPause: document.getElementById('playPause'),
-  next: document.getElementById('next'),
-  repeat: document.getElementById('repeat'),
-  playIcon: document.getElementById('playIcon'),
-  pauseIcon: document.getElementById('pauseIcon'),
-  notice: document.getElementById('notice'),
-};
+const els = Object.fromEntries([
+  'state', 'stateText', 'track', 'artist', 'album', 'albumArt', 'artFallback',
+  'elapsed', 'duration', 'seekBar', 'previous', 'playPause', 'next', 'repeat',
+  'playIcon', 'pauseIcon', 'repeatOne', 'notice',
+].map(id => [id, document.getElementById(id)]));
 
-let current = { playing: false, duration_ms: 0, progress_ms: 0, repeat_state: 'off', received_at: Date.now() };
+let current = { empty: true, playing: false, duration_ms: 0, progress_ms: 0, repeat_state: 'off', received_at: performance.now() };
+let busy = false;
+let polling = false;
+let seeking = false;
+let playbackIntent = null;
 let noticeTimer;
+let noticeSource = null;
+let commandRevision = 0;
 
 function formatMs(ms) {
   const total = Math.max(0, Math.floor((ms || 0) / 1000));
-  const minutes = Math.floor(total / 60);
-  const seconds = String(total % 60).padStart(2, '0');
-  return `${minutes}:${seconds}`;
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-function showNotice(message) {
-  els.notice.textContent = message || '';
+function showNotice(message, source = 'control') {
   clearTimeout(noticeTimer);
-  if (message) noticeTimer = setTimeout(() => { els.notice.textContent = ''; }, 9000);
+  noticeSource = message ? source : null;
+  els.notice.textContent = message || '';
+  els.notice.toggleAttribute('hidden', !message);
+  if (message) noticeTimer = setTimeout(() => showNotice(''), 8000);
 }
 
 function setArt(url) {
-  if (url) {
-    if (els.art.src !== url) els.art.src = url;
-    document.body.style.setProperty('--cover-url', `url("${url}")`);
-    els.art.hidden = false;
-    els.fallback.hidden = true;
-  } else {
-    els.art.removeAttribute('src');
-    document.body.style.removeProperty('--cover-url');
-    els.art.hidden = true;
-    els.fallback.hidden = false;
-  }
+  if (url && els.albumArt.getAttribute('src') !== url) els.albumArt.src = url;
+  if (!url) els.albumArt.removeAttribute('src');
+  const loaded = Boolean(url && els.albumArt.complete && els.albumArt.naturalWidth);
+  els.albumArt.toggleAttribute('hidden', !loaded);
+  els.artFallback.toggleAttribute('hidden', loaded);
+  els.albumArt.alt = url ? `${current.album || current.track || 'Album'} cover` : '';
 }
 
-function setPlayIcon(isPlaying) {
-  els.playIcon.hidden = isPlaying;
-  els.pauseIcon.hidden = !isPlaying;
+els.albumArt.addEventListener('load', () => {
+  if (current.empty || !els.albumArt.getAttribute('src') || !els.albumArt.naturalWidth) return;
+  els.albumArt.toggleAttribute('hidden', false);
+  els.artFallback.toggleAttribute('hidden', true);
+});
+
+els.albumArt.addEventListener('error', () => {
+  els.albumArt.toggleAttribute('hidden', true);
+  els.artFallback.toggleAttribute('hidden', false);
+});
+
+function setPlayIcon(playing) {
+  els.playIcon.toggleAttribute('hidden', playing);
+  els.pauseIcon.toggleAttribute('hidden', !playing);
+  els.playPause.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  els.playPause.title = playing ? 'Pause' : 'Play';
 }
 
-function setRepeat(state) {
-  els.repeat.classList.toggle('active', state && state !== 'off');
+function syncControls() {
+  setPlayIcon(Boolean(current.playing));
+  const repeat = current.repeat_state || 'off';
+  els.repeat.classList.toggle('active', repeat !== 'off');
+  els.repeat.setAttribute('aria-pressed', String(repeat !== 'off'));
+  els.repeat.title = repeat === 'off' ? 'Enable repeat' : 'Disable repeat';
+  els.repeat.setAttribute('aria-label', els.repeat.title);
+  els.repeatOne.toggleAttribute('hidden', repeat !== 'track');
+  for (const control of [els.previous, els.playPause, els.next, els.repeat]) control.disabled = busy;
+  els.seekBar.disabled = busy || !current.duration_ms;
+  els.state.className = current.empty ? 'state idle' : current.playing ? 'state' : 'state paused';
+  els.stateText.textContent = current.empty ? 'Ready to play' : current.playing ? 'Playing' : 'Paused';
 }
 
-function renderEmpty(message, configured = true) {
-  current = { playing: false, duration_ms: 0, progress_ms: 0, repeat_state: 'off', received_at: Date.now() };
-  els.state.className = 'state idle';
-  els.track.textContent = configured ? 'Nothing playing' : 'Spotify API not configured';
-  els.artist.textContent = '';
-  els.album.textContent = message || 'Start playback from your phone.';
-  els.elapsed.textContent = '0:00';
-  els.duration.textContent = '0:00';
-  els.fill.style.width = '0%';
-  setPlayIcon(false);
-  setRepeat('off');
-  setArt(null);
+function progressNow() {
+  const extra = current.playing ? performance.now() - current.received_at : 0;
+  return Math.max(0, Math.min(current.duration_ms || 0, (current.progress_ms || 0) + extra));
 }
 
 function displayProgress() {
-  let progress = current.progress_ms || 0;
   const duration = current.duration_ms || 0;
-
-  if (current.playing && duration) {
-    progress += Date.now() - current.received_at;
-  }
-
-  progress = Math.max(0, duration ? Math.min(duration, progress) : progress);
+  const progress = seeking ? Number(els.seekBar.value) : progressNow();
   els.elapsed.textContent = formatMs(progress);
-  els.duration.textContent = duration ? `-${formatMs(Math.max(0, duration - progress))}` : '0:00';
-  const pct = duration ? Math.min(100, (progress / duration) * 100) : 0;
-  els.fill.style.width = `${pct}%`;
+  els.duration.textContent = duration ? `-${formatMs(duration - progress)}` : '0:00';
+  els.seekBar.max = String(duration || 1);
+  if (!seeking) els.seekBar.value = String(progress);
+  els.seekBar.style.setProperty('--progress', `${duration ? Math.min(100, progress / duration * 100) : 0}%`);
+  els.seekBar.setAttribute('aria-valuetext', `${formatMs(progress)} of ${formatMs(duration)}`);
 }
 
 function render(data) {
-  if (!data.configured) {
-    renderEmpty(data.message, false);
-    return;
-  }
-  if (data.empty) {
-    renderEmpty(data.message, true);
-    return;
-  }
-
-  current = { ...data, received_at: Date.now() };
-  els.state.className = data.playing ? 'state' : 'state paused';
-  els.track.textContent = data.track;
-  els.artist.textContent = data.artist;
-  els.album.textContent = data.album;
-  displayProgress();
-  setPlayIcon(data.playing);
-  setRepeat(data.repeat_state);
-  setArt(data.album_art);
-}
-
-async function command(path, options = {}) {
-  try {
-    const response = await fetch(path, { cache: 'no-store', ...options });
-    const data = await response.json();
-    if (!response.ok || data.ok === false) {
-      showNotice(data.message || 'Spotify control request failed.');
-      return;
+  if (data.empty || !data.configured) {
+    playbackIntent = null;
+    current = { empty: true, playing: false, duration_ms: 0, progress_ms: 0, repeat_state: 'off', received_at: performance.now() };
+    els.track.textContent = 'Nothing playing';
+    els.artist.textContent = '';
+    els.album.textContent = data.configured ? '' : 'Spotify connection unavailable';
+    setArt(null);
+  } else {
+    let playing = Boolean(data.playing);
+    if (playbackIntent) {
+      if (playing === playbackIntent.playing || performance.now() > playbackIntent.until) playbackIntent = null;
+      else playing = playbackIntent.playing;
     }
-    showNotice('');
-    setTimeout(poll, 350);
-  } catch (error) {
-    showNotice('Local control service is not reachable.');
+    current = { ...data, playing, received_at: performance.now() };
+    els.track.textContent = data.track || 'Unknown track';
+    els.artist.textContent = data.artist || '';
+    els.album.textContent = data.album || '';
+    setArt(data.album_art);
   }
+  syncControls();
+  displayProgress();
 }
 
 async function poll() {
+  if (polling || busy) return;
+  polling = true;
+  // A response started before a control command must not overwrite its result.
+  const requestRevision = commandRevision;
   try {
-    const response = await fetch('/api/current', { cache: 'no-store' });
+    const response = await fetch('/api/current', { cache: 'no-store', signal: AbortSignal.timeout(12000) });
     const data = await response.json();
-    render(data);
+    if (!response.ok) throw new Error(data.message || 'Playback state is unavailable.');
+    if (!busy && requestRevision === commandRevision) {
+      render(data);
+      if (noticeSource === 'poll') showNotice('');
+    }
   } catch (error) {
-    renderEmpty('Waiting for the local service.', true);
+    if (!busy && requestRevision === commandRevision) {
+      els.state.className = 'state offline';
+      els.stateText.textContent = 'Connection lost';
+      showNotice(error.message || 'Local service is not reachable.', 'poll');
+    }
+  } finally {
+    polling = false;
   }
 }
 
-function bindPress(el, handler) {
-  el.addEventListener('pointerup', (event) => {
-    event.preventDefault();
-    handler(event);
-  });
+async function command(path, method, targetPlaying) {
+  if (busy) return;
+  commandRevision += 1;
+  const previousPlaying = current.playing;
+  if (typeof targetPlaying === 'boolean') {
+    current.progress_ms = progressNow();
+    current.received_at = performance.now();
+    current.playing = targetPlaying;
+    playbackIntent = { playing: targetPlaying, until: Infinity };
+  }
+  busy = true;
+  syncControls();
+  try {
+    const response = await fetch(path, { method, cache: 'no-store', signal: AbortSignal.timeout(15000) });
+    const data = await response.json();
+    if (!response.ok || data.ok === false) throw new Error(data.message || 'Spotify control request failed.');
+    if (playbackIntent) playbackIntent.until = performance.now() + 4000;
+    showNotice('');
+  } catch (error) {
+    if (typeof targetPlaying === 'boolean') {
+      current.progress_ms = progressNow();
+      current.received_at = performance.now();
+      current.playing = previousPlaying;
+      playbackIntent = null;
+    }
+    showNotice(error.message || 'Local control service is not reachable.');
+  } finally {
+    busy = false;
+    syncControls();
+    setTimeout(poll, 350);
+  }
 }
 
-bindPress(els.previous, () => command('/api/previous', { method: 'POST' }));
-bindPress(els.next, () => command('/api/next', { method: 'POST' }));
-bindPress(els.playPause, () => {
-  command(current.playing ? '/api/pause' : '/api/play', { method: 'PUT' });
+els.previous.addEventListener('click', () => command('/api/previous', 'POST'));
+els.next.addEventListener('click', () => command('/api/next', 'POST'));
+els.playPause.addEventListener('click', () => command(current.playing ? '/api/pause' : '/api/play', 'PUT', !current.playing));
+els.repeat.addEventListener('click', () => command(`/api/repeat?state=${current.repeat_state === 'off' ? 'context' : 'off'}`, 'PUT'));
+els.seekBar.addEventListener('input', () => { seeking = true; displayProgress(); });
+els.seekBar.addEventListener('change', () => {
+  const position = Number(els.seekBar.value);
+  current.progress_ms = position;
+  current.received_at = performance.now();
+  seeking = false;
+  command(`/api/seek?position_ms=${Math.round(position)}`, 'PUT');
 });
-bindPress(els.repeat, () => {
-  const nextState = current.repeat_state && current.repeat_state !== 'off' ? 'off' : 'context';
-  command(`/api/repeat?state=${nextState}`, { method: 'PUT' });
-});
-els.seekBar.addEventListener('pointerup', (event) => {
-  event.preventDefault();
-  if (!current.duration_ms) return;
-  const rect = els.seekBar.getBoundingClientRect();
-  const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-  const position = Math.floor(current.duration_ms * ratio);
-  command(`/api/seek?position_ms=${position}`, { method: 'PUT' });
-});
-
+els.seekBar.addEventListener('pointercancel', () => { seeking = false; displayProgress(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+syncControls();
 poll();
 setInterval(poll, 1500);
 setInterval(displayProgress, 250);

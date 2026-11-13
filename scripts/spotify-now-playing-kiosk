@@ -1,15 +1,34 @@
 #!/bin/sh
 set -eu
 
-URL="${KIOSK_URL:-http://localhost:3000}"
-PROFILE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/spotify-now-playing-chromium"
+URL="${KIOSK_URL:-http://127.0.0.1:3000}"
+BROWSER=$(command -v chromium || command -v chromium-browser) || {
+  echo "Chromium is not installed." >&2
+  exit 1
+}
+case "$BROWSER" in
+  /snap/*) PROFILE_DIR="$HOME/snap/chromium/common/spotify-now-playing" ;;
+  *) PROFILE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/spotify-now-playing-chromium" ;;
+esac
+STATIC_DIR="${STATIC_DIR:-/opt/spotify-now-playing/app/static}"
+HEALTH_URL="${URL%%\?*}"
+HEALTH_URL="${HEALTH_URL%/}/health"
 
-if pgrep -u "$(id -u)" -f "chromium.*${URL}" >/dev/null 2>&1; then
+# A new document URL prevents Chromium from restoring a cached UI after updates.
+if [ -r "$STATIC_DIR/index.html" ] && [ -r "$STATIC_DIR/style.css" ] && [ -r "$STATIC_DIR/app.js" ]; then
+  VERSION=$(sha256sum "$STATIC_DIR/index.html" "$STATIC_DIR/style.css" "$STATIC_DIR/app.js" | sha256sum | cut -c1-12)
+  case "$URL" in
+    *\?*) URL="$URL&ui=$VERSION" ;;
+    *) URL="$URL?ui=$VERSION" ;;
+  esac
+fi
+
+if pgrep -a -u "$(id -u)" -x 'chromium|chrome' | grep -F -- "--user-data-dir=$PROFILE_DIR " | grep -Fv -- '--type=' >/dev/null; then
   exit 0
 fi
 
 for _ in $(seq 1 60); do
-  if curl -fsS "$URL/health" >/dev/null 2>&1; then
+  if curl --max-time 3 -fsS "$HEALTH_URL" >/dev/null 2>&1; then
     break
   fi
   sleep 1
@@ -17,17 +36,15 @@ done
 
 mkdir -p "$PROFILE_DIR"
 
-# Chromium leaves Singleton* locks if the kiosk process is killed or the host
-# name changes. If no Chromium is running, these are stale and block startup.
-if ! pgrep -u "$(id -u)" chromium >/dev/null 2>&1; then
-  rm -f "$PROFILE_DIR"/SingletonCookie \
-        "$PROFILE_DIR"/SingletonLock \
-        "$PROFILE_DIR"/SingletonSocket \
-        "$PROFILE_DIR"/LOCK 2>/dev/null || true
-fi
+# The profile has no running browser; locks left after a crash are stale.
+rm -f "$PROFILE_DIR"/SingletonCookie \
+      "$PROFILE_DIR"/SingletonLock \
+      "$PROFILE_DIR"/SingletonSocket \
+      "$PROFILE_DIR"/LOCK
 
-exec /usr/bin/chromium \
+set -- "$BROWSER" \
   --kiosk "$URL" \
+  --new-window \
   --user-data-dir="$PROFILE_DIR" \
   --password-store=basic \
   --no-first-run \
@@ -40,3 +57,8 @@ exec /usr/bin/chromium \
   --font-render-hinting=medium \
   --autoplay-policy=no-user-gesture-required \
   --check-for-update-interval=31536000
+
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  set -- "$@" --ozone-platform=wayland
+fi
+exec "$@"
